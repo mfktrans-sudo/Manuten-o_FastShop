@@ -390,7 +390,7 @@ td.col-actions { white-space:nowrap; }
       let ult = null;
       l.forEach(function (s) {
         const v = Number(s.horimetro_troca);
-        if (ult && window.cbHzExcede(ult.v, ult.t, v, s.start_datetime)) {
+        if (ult && s.horimetro_confirmado !== true && window.cbHzExcede(ult.v, ult.t, v, s.start_datetime)) {
           const h = Math.max((new Date(s.start_datetime) - new Date(ult.t)) / 36e5, 0);
           suspeitas.push({ swap: s, machine_id: mid, valor: v, ref: ult.v, refData: ult.t, max: ult.v + h + 1 });
           return;
@@ -2590,42 +2590,50 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
   let hzTem=sw.some(s=>s.horimetro_troca!=null&&s.horimetro_troca!==""&&!isNaN(Number(s.horimetro_troca)));
   let hzDur=window.cbHzDuracoes(sw).filter(r=>!fMaq||r.machine_id===fMaq);
   let hzSusp=window.cbHzLeituras(sw).suspeitas.filter(r=>!fMaq||r.machine_id===fMaq).sort((a,b)=>new Date(b.swap.start_datetime)-new Date(a.swap.start_datetime));
-  function hzSalvar(swapId,txt,silencioso){
+  function hzSalvar(swapId,txt){
     let alvo=sw.find(s=>s.id===swapId);if(!alvo)return false;
-    function erro(m){if(!silencioso)alert(m);return false;}
+    function erro(m){alert(m);return false;}
     let v=window.cbHzParse(txt);
     if(isNaN(v))return erro("Valor inv\u00e1lido.");
     if(v===Number(alvo.horimetro_troca))return true;
     let outras=window.cbHzLeituras(sw).validas.filter(s=>s.machine_id===alvo.machine_id&&s.id!==alvo.id);
     let ant=outras.filter(s=>new Date(s.start_datetime)<new Date(alvo.start_datetime)).sort((a,b)=>new Date(b.start_datetime)-new Date(a.start_datetime))[0];
     let prox=outras.filter(s=>new Date(s.start_datetime)>new Date(alvo.start_datetime)).sort((a,b)=>new Date(a.start_datetime)-new Date(b.start_datetime))[0];
+    let confirmado=false;
     if(ant){
       let a=Number(ant.horimetro_troca);
       if(v<a)return erro("O valor n\u00e3o pode ser menor que a leitura da troca anterior ("+window.cbHzFmt(a)+" h).");
       if(window.cbHzExcede(a,ant.start_datetime,v,alvo.start_datetime)){
         let hh=Math.max((new Date(alvo.start_datetime)-new Date(ant.start_datetime))/36e5,0);
-        return erro("Valor acima do poss\u00edvel: o m\u00e1ximo desde a leitura anterior ("+window.cbHzFmt(a)+" h) seria cerca de "+window.cbHzFmt(a+hh+1)+" h.");
+        if(!window.confirm("Aten\u00e7\u00e3o: o valor "+window.cbHzFmt(v)+" h est\u00e1 acima do esperado (o m\u00e1ximo desde a leitura anterior de "+window.cbHzFmt(a)+" h seria cerca de "+window.cbHzFmt(a+hh+1)+" h).\n\nConfirmar mesmo assim? A dura\u00e7\u00e3o passar\u00e1 a ser calculada com este valor."))return false;
+        confirmado=true;
       }
     }
     if(prox&&v>Number(prox.horimetro_troca))return erro("O valor n\u00e3o pode ser maior que a leitura da troca seguinte ("+window.cbHzFmt(Number(prox.horimetro_troca))+" h).");
-    sxSetData&&sxSetData(d=>({...d,swaps:d.swaps.map(s=>s.id===alvo.id?{...s,horimetro_troca:v,horimetro_troca_original:s.horimetro_troca_original!=null?s.horimetro_troca_original:s.horimetro_troca}:s)}));
+    sxSetData&&sxSetData(d=>({...d,swaps:d.swaps.map(s=>s.id===alvo.id?{...s,horimetro_troca:v,horimetro_troca_original:s.horimetro_troca_original!=null?s.horimetro_troca_original:s.horimetro_troca,...(confirmado?{horimetro_confirmado:true}:{})}:s)}));
     sxLog&&sxLog("Corrigir hor\u00edmetro","swap",alvo.id,alvo,{...alvo,horimetro_troca:v});
     return true;
   }
-  // Valor do hor\u00edmetro edit\u00e1vel direto no pr\u00f3prio campo (clique, digite, Enter salva; Esc cancela)
+  // Hor\u00edmetro edit\u00e1vel direto no campo: clique, digite e confirme (Enter ou bot\u00e3o \u2713); Esc ou \u2715 cancela
   function hzCel(swapId,valor,ctx){
     let txtOk=window.cbHzFmt(Number(valor))+" h";
     if(window.__cbIsAdmin!==true)return txtOk;
     let id=ctx+":"+swapId;
-    if(hzEd&&hzEd.id===id)return h("input",{type:"text",inputMode:"decimal",autoFocus:true,value:hzEd.txt,
-      onFocus:ev=>ev.target.select(),
-      onChange:ev=>setHzEd({id:id,txt:ev.target.value}),
-      onKeyDown:ev=>{
-        if(ev.key==="Enter"){ev.preventDefault();if(hzSalvar(swapId,hzEd.txt,false))setHzEd(null);}
-        else if(ev.key==="Escape"){ev.preventDefault();setHzEd(null);}
-      },
-      onBlur:()=>{if(hzEd&&hzEd.id===id){hzSalvar(swapId,hzEd.txt,true);setHzEd(null);}},
-      style:{width:96,padding:"3px 6px",border:"2px solid #0ea5e9",borderRadius:6,font:"inherit",background:"#fff",color:"#0f172a"}});
+    if(hzEd&&hzEd.id===id){
+      let confirmar=()=>{if(hzSalvar(swapId,hzEd.txt))setHzEd(null);};
+      let btn=(cor,t,fn,txt)=>h("button",{type:"button",title:t,onMouseDown:ev=>ev.preventDefault(),onClick:fn,style:{marginLeft:4,padding:"2px 8px",border:"1px solid "+cor,borderRadius:6,background:cor,color:"#fff",cursor:"pointer",fontWeight:700,fontSize:12}},txt);
+      return h("span",{style:{display:"inline-flex",alignItems:"center",whiteSpace:"nowrap"}},
+        h("input",{type:"text",inputMode:"decimal",autoFocus:true,value:hzEd.txt,
+          onFocus:ev=>ev.target.select(),
+          onChange:ev=>setHzEd({id:id,txt:ev.target.value}),
+          onKeyDown:ev=>{
+            if(ev.key==="Enter"){ev.preventDefault();confirmar();}
+            else if(ev.key==="Escape"){ev.preventDefault();setHzEd(null);}
+          },
+          style:{width:96,padding:"3px 6px",border:"2px solid #0ea5e9",borderRadius:6,font:"inherit",background:"#fff",color:"#0f172a"}}),
+        btn("#16a34a","Confirmar",confirmar,"\u2713 Confirmar"),
+        btn("#94a3b8","Cancelar",()=>setHzEd(null),"\u2715"));
+    }
     return h("span",{title:"Clique para editar este hor\u00edmetro",
       onClick:()=>setHzEd({id:id,txt:window.cbHzFmt(Number(valor))}),
       style:{cursor:"text",borderBottom:"1px dashed #0ea5e9",padding:"1px 2px"}},txtOk);
