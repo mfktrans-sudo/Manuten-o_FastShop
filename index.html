@@ -426,7 +426,7 @@ td.col-actions { white-space:nowrap; }
         const a = l[i], b = l[i + 1], de = Number(a.horimetro_troca), ate = Number(b.horimetro_troca);
         if (ate < de) continue;
         out.push({ machine_id: mid, bateria_id: a.installed_battery_id, bateria_retirada_id: b.removed_battery_id,
-          de: de, ate: ate, horas: ate - de, inicio: a.start_datetime, fim: b.start_datetime, swap_id: b.id });
+          de: de, ate: ate, horas: ate - de, inicio: a.start_datetime, fim: b.start_datetime, swap_id: b.id, swap_ini_id: a.id });
       }
     });
     return out.sort(function (x, y) { return new Date(y.fim) - new Date(x.fim); });
@@ -2486,6 +2486,7 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
   let[fOper,setFOper]=(0,g.useState)("");
   let[fStatus,setFStatus]=(0,g.useState)("");
   let[selT,setSelT]=(0,g.useState)([]);
+  let[hzEd,setHzEd]=(0,g.useState)(null);
   let[top5,setTop5]=(0,g.useState)(function(){try{return localStorage.getItem("cb_ind_trocas_top5")==="1"}catch(e){return false}});
   let TOPN=top5?5:10;
   function setTop5Salvo(v){setTop5(v);try{localStorage.setItem("cb_ind_trocas_top5",v?"1":"0")}catch(e){}}
@@ -2589,16 +2590,45 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
   let hzTem=sw.some(s=>s.horimetro_troca!=null&&s.horimetro_troca!==""&&!isNaN(Number(s.horimetro_troca)));
   let hzDur=window.cbHzDuracoes(sw).filter(r=>!fMaq||r.machine_id===fMaq);
   let hzSusp=window.cbHzLeituras(sw).suspeitas.filter(r=>!fMaq||r.machine_id===fMaq).sort((a,b)=>new Date(b.swap.start_datetime)-new Date(a.swap.start_datetime));
-  function hzCorrigir(r){
-    let txt=window.prompt("Corrigir o hor\u00edmetro da troca de "+b2(r.swap.start_datetime)+" (m\u00e1quina "+nomeMaq(r.machine_id)+").\nValor digitado: "+window.cbHzFmt(r.valor)+" h.\nInforme o valor correto (em horas, entre "+window.cbHzFmt(r.ref)+" e "+window.cbHzFmt(r.max)+"):","");
-    if(txt===null)return;
+  function hzSalvar(swapId,txt,silencioso){
+    let alvo=sw.find(s=>s.id===swapId);if(!alvo)return false;
+    function erro(m){if(!silencioso)alert(m);return false;}
     let v=window.cbHzParse(txt);
-    if(isNaN(v)){alert("Valor inv\u00e1lido.");return;}
-    if(v<r.ref||window.cbHzExcede(r.ref,r.refData,v,r.swap.start_datetime)){alert("O valor deve ficar entre "+window.cbHzFmt(r.ref)+" h e "+window.cbHzFmt(r.max)+" h.");return;}
-    let prox=window.cbHzLeituras(sw).validas.filter(s=>s.machine_id===r.machine_id&&new Date(s.start_datetime)>new Date(r.swap.start_datetime)).map(s=>Number(s.horimetro_troca));
-    if(prox.length&&v>Math.min.apply(null,prox)){alert("O valor n\u00e3o pode ser maior que a leitura da troca seguinte ("+window.cbHzFmt(Math.min.apply(null,prox))+" h).");return;}
-    sxSetData&&sxSetData(d=>({...d,swaps:d.swaps.map(s=>s.id===r.swap.id?{...s,horimetro_troca:v,horimetro_troca_original:s.horimetro_troca_original!=null?s.horimetro_troca_original:s.horimetro_troca}:s)}));
-    sxLog&&sxLog("Corrigir hor\u00edmetro","swap",r.swap.id,r.swap,{...r.swap,horimetro_troca:v});
+    if(isNaN(v))return erro("Valor inv\u00e1lido.");
+    if(v===Number(alvo.horimetro_troca))return true;
+    let outras=window.cbHzLeituras(sw).validas.filter(s=>s.machine_id===alvo.machine_id&&s.id!==alvo.id);
+    let ant=outras.filter(s=>new Date(s.start_datetime)<new Date(alvo.start_datetime)).sort((a,b)=>new Date(b.start_datetime)-new Date(a.start_datetime))[0];
+    let prox=outras.filter(s=>new Date(s.start_datetime)>new Date(alvo.start_datetime)).sort((a,b)=>new Date(a.start_datetime)-new Date(b.start_datetime))[0];
+    if(ant){
+      let a=Number(ant.horimetro_troca);
+      if(v<a)return erro("O valor n\u00e3o pode ser menor que a leitura da troca anterior ("+window.cbHzFmt(a)+" h).");
+      if(window.cbHzExcede(a,ant.start_datetime,v,alvo.start_datetime)){
+        let hh=Math.max((new Date(alvo.start_datetime)-new Date(ant.start_datetime))/36e5,0);
+        return erro("Valor acima do poss\u00edvel: o m\u00e1ximo desde a leitura anterior ("+window.cbHzFmt(a)+" h) seria cerca de "+window.cbHzFmt(a+hh+1)+" h.");
+      }
+    }
+    if(prox&&v>Number(prox.horimetro_troca))return erro("O valor n\u00e3o pode ser maior que a leitura da troca seguinte ("+window.cbHzFmt(Number(prox.horimetro_troca))+" h).");
+    sxSetData&&sxSetData(d=>({...d,swaps:d.swaps.map(s=>s.id===alvo.id?{...s,horimetro_troca:v,horimetro_troca_original:s.horimetro_troca_original!=null?s.horimetro_troca_original:s.horimetro_troca}:s)}));
+    sxLog&&sxLog("Corrigir hor\u00edmetro","swap",alvo.id,alvo,{...alvo,horimetro_troca:v});
+    return true;
+  }
+  // Valor do hor\u00edmetro edit\u00e1vel direto no pr\u00f3prio campo (clique, digite, Enter salva; Esc cancela)
+  function hzCel(swapId,valor,ctx){
+    let txtOk=window.cbHzFmt(Number(valor))+" h";
+    if(window.__cbIsAdmin!==true)return txtOk;
+    let id=ctx+":"+swapId;
+    if(hzEd&&hzEd.id===id)return h("input",{type:"text",inputMode:"decimal",autoFocus:true,value:hzEd.txt,
+      onFocus:ev=>ev.target.select(),
+      onChange:ev=>setHzEd({id:id,txt:ev.target.value}),
+      onKeyDown:ev=>{
+        if(ev.key==="Enter"){ev.preventDefault();if(hzSalvar(swapId,hzEd.txt,false))setHzEd(null);}
+        else if(ev.key==="Escape"){ev.preventDefault();setHzEd(null);}
+      },
+      onBlur:()=>{if(hzEd&&hzEd.id===id){hzSalvar(swapId,hzEd.txt,true);setHzEd(null);}},
+      style:{width:96,padding:"3px 6px",border:"2px solid #0ea5e9",borderRadius:6,font:"inherit",background:"#fff",color:"#0f172a"}});
+    return h("span",{title:"Clique para editar este hor\u00edmetro",
+      onClick:()=>setHzEd({id:id,txt:window.cbHzFmt(Number(valor))}),
+      style:{cursor:"text",borderBottom:"1px dashed #0ea5e9",padding:"1px 2px"}},txtOk);
   }
   let hzH=hzDur.map(r=>r.horas),hzMedia=hzH.length?hzH.reduce((a,b)=>a+b,0)/hzH.length:null;
   let hzBloco=!hzTem?null:h("div",{style:{marginTop:18}},
@@ -2611,14 +2641,15 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
     hzSusp.length?h("div",{style:{margin:"12px 0",padding:"10px 14px",border:"1px solid #f59e0b",background:"#fffbeb",borderRadius:8,fontSize:13,color:"#92400e"}},
       h("strong",null,"\u26A0 "+hzSusp.length+" leitura(s) de hor\u00edmetro ignorada(s) por parecer(em) erro de digita\u00e7\u00e3o (n\u00e3o entram nas dura\u00e7\u00f5es nem na m\u00e9dia):"),
       hzSusp.map(r=>h("div",{key:r.swap.id,style:{marginTop:6}},
-        "M\u00e1quina "+nomeMaq(r.machine_id)+" \u2014 troca de "+b2(r.swap.start_datetime)+": digitado "+window.cbHzFmt(r.valor)+" h; o m\u00e1ximo poss\u00edvel seria cerca de "+window.cbHzFmt(r.max)+" h (leitura anterior: "+window.cbHzFmt(r.ref)+" h). ",
-        window.__cbIsAdmin===true?h("button",{type:"button",onClick:()=>hzCorrigir(r),style:{marginLeft:6,padding:"2px 10px",border:"1px solid #d97706",borderRadius:6,background:"#fff",color:"#92400e",cursor:"pointer",fontWeight:700,fontSize:12}},"Corrigir valor"):null))):null,
+        "M\u00e1quina "+nomeMaq(r.machine_id)+" \u2014 troca de "+b2(r.swap.start_datetime)+": digitado ",
+        hzCel(r.swap.id,r.valor,"susp"),
+        "; o m\u00e1ximo poss\u00edvel seria cerca de "+window.cbHzFmt(r.max)+" h (leitura anterior: "+window.cbHzFmt(r.ref)+" h)."+(window.__cbIsAdmin===true?" Clique no valor para corrigir.":"")))):null,
     hzDur.length===0?h("p",{className:"hint"},"Hor\u00edmetro j\u00e1 registrado em "+sw.filter(s=>s.horimetro_troca!=null&&s.horimetro_troca!=="").length+" troca(s). O indicador de dura\u00e7\u00e3o aparece a partir da segunda troca com hor\u00edmetro na mesma m\u00e1quina (dura\u00e7\u00e3o = hor\u00edmetro da troca atual \u2212 hor\u00edmetro da troca anterior)."):
     h("div",{className:"table-wrap"},h("table",null,
       h("thead",null,h("tr",null,h("th",null,"N\u00ba da m\u00e1quina"),h("th",null,"Modelo"),h("th",null,"Bateria"),h("th",null,"Instalada em"),h("th",null,"Retirada em"),h("th",null,"Hor\u00edmetro instala\u00e7\u00e3o"),h("th",null,"Hor\u00edmetro retirada"),h("th",null,"Dura\u00e7\u00e3o (h)"),h("th",null,"Obs."))),
       h("tbody",null,hzDur.slice(0,50).map((r,i)=>h("tr",{key:r.swap_id+i},
         h("td",null,maqNumModelo(r.machine_id).num),h("td",null,maqNumModelo(r.machine_id).modelo),h("td",null,numBat(r.bateria_id)),
-        h("td",null,b2(r.inicio)),h("td",null,b2(r.fim)),h("td",null,window.cbHzFmt(r.de)+" h"),h("td",null,window.cbHzFmt(r.ate)+" h"),
+        h("td",null,b2(r.inicio)),h("td",null,b2(r.fim)),h("td",null,hzCel(r.swap_ini_id,r.de,"dur")),h("td",null,hzCel(r.swap_id,r.ate,"dur")),
         h("td",null,h("strong",null,window.cbHzFmt(r.horas)+" h")),
         h("td",null,r.bateria_retirada_id&&r.bateria_retirada_id!==r.bateria_id?"\u26A0 bateria retirada diferente da instalada ("+numBat(r.bateria_retirada_id)+")":"")))))));
   return h("div",{className:"section"},
@@ -2672,7 +2703,7 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
           h("td",null,numBat(s.removed_battery_id)),h("td",null,numBat(s.installed_battery_id)),h("td",null,nomeOper(s.operator_id)),
           h("td",null,nomeTurno(s.shift_id)),h("td",null,nomeSetor(s.sector_id)),
           h("td",null,s.total_minutes!=null?fmtT(s.total_minutes):"\u2014"),
-          h("td",null,s.horimetro_troca!=null&&s.horimetro_troca!==""?window.cbHzFmt(Number(s.horimetro_troca))+" h":"\u2014"),
+          h("td",null,s.horimetro_troca!=null&&s.horimetro_troca!==""?hzCel(s.id,s.horimetro_troca,"ult"):"\u2014"),
           h("td",null,h(Va,{color:s.status==="em_andamento"?fe.warn:fe.ok},s.status==="em_andamento"?"Em andamento":"Conclu\u00edda"+(s.finalizada_por_sistema?" (autom\u00e1tica)":""))),h("td",null,h("button",{className:"btn btn-danger btn-sm",title:s.status==="em_andamento"?"Finalize a troca antes de excluir":"Excluir esta troca",disabled:s.status==="em_andamento",onClick:()=>excluirTrocas([s.id])},"Excluir")))))))));
 }
 
