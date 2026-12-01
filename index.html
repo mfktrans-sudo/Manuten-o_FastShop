@@ -2630,6 +2630,22 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
       onClick:()=>setHzEd({id:id,txt:window.cbHzFmt(Number(valor))}),
       style:{cursor:"text",borderBottom:"1px dashed #0ea5e9",padding:"1px 2px"}},txtOk);
   }
+  let hzExtra=[];
+  (function(){
+    let susIds=new Set(hzSusp.map(r=>r.swap.id)),por={};
+    window.cbHzLeituras(sw).suspeitas.concat([]).forEach(r=>{susIds.add(r.swap.id);});
+    sw.forEach(s=>{if(s.horimetro_troca==null||s.horimetro_troca===""||isNaN(Number(s.horimetro_troca)))return;(por[s.machine_id]=por[s.machine_id]||[]).push(s);});
+    Object.keys(por).forEach(mid=>{
+      if(fMaq&&mid!==fMaq)return;
+      let l=por[mid].slice().sort((a,b)=>new Date(a.start_datetime)-new Date(b.start_datetime));
+      for(let i=0;i+1<l.length;i++){
+        let a=l[i],b=l[i+1];
+        if(!susIds.has(a.id)&&!susIds.has(b.id))continue;
+        hzExtra.push({machine_id:mid,bateria_id:a.installed_battery_id,bateria_retirada_id:b.removed_battery_id,de:Number(a.horimetro_troca),ate:Number(b.horimetro_troca),horas:Number(b.horimetro_troca)-Number(a.horimetro_troca),inicio:a.start_datetime,fim:b.start_datetime,swap_id:b.id,swap_ini_id:a.id,ignorada:true});
+      }
+    });
+  })();
+  let hzLinhas=hzDur.concat(hzExtra).sort((x,y)=>new Date(y.fim)-new Date(x.fim));
   let hzH=hzDur.map(r=>r.horas),hzMedia=hzH.length?hzH.reduce((a,b)=>a+b,0)/hzH.length:null;
   let hzBloco=!hzTem?null:h("div",{style:{marginTop:18}},
     h("h3",{className:"ranking-title"},"Dura\u00e7\u00e3o da bateria em opera\u00e7\u00e3o (por hor\u00edmetro) \u2014 teste"),
@@ -2647,11 +2663,11 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
     hzDur.length===0?h("p",{className:"hint"},"Hor\u00edmetro j\u00e1 registrado em "+sw.filter(s=>s.horimetro_troca!=null&&s.horimetro_troca!=="").length+" troca(s). O indicador de dura\u00e7\u00e3o aparece a partir da segunda troca com hor\u00edmetro na mesma m\u00e1quina (dura\u00e7\u00e3o = hor\u00edmetro da troca atual \u2212 hor\u00edmetro da troca anterior)."):
     h("div",{className:"table-wrap"},h("table",null,
       h("thead",null,h("tr",null,h("th",null,"N\u00ba da m\u00e1quina"),h("th",null,"Modelo"),h("th",null,"Bateria"),h("th",null,"Instalada em"),h("th",null,"Retirada em"),h("th",null,"Hor\u00edmetro instala\u00e7\u00e3o"),h("th",null,"Hor\u00edmetro retirada"),h("th",null,"Dura\u00e7\u00e3o (h)"),h("th",null,"Obs."))),
-      h("tbody",null,hzDur.slice(0,50).map((r,i)=>h("tr",{key:r.swap_id+i},
+      h("tbody",null,hzLinhas.slice(0,50).map((r,i)=>h("tr",{key:r.swap_id+i},
         h("td",null,maqNumModelo(r.machine_id).num),h("td",null,maqNumModelo(r.machine_id).modelo),h("td",null,numBat(r.bateria_id)),
-        h("td",null,b2(r.inicio)),h("td",null,b2(r.fim)),h("td",null,hzCel(r.swap_ini_id,r.de,"dur")),h("td",null,hzCel(r.swap_id,r.ate,"dur")),
+        h("td",null,b2(r.inicio)),h("td",null,b2(r.fim)),h("td",null,hzCel(r.swap_ini_id,r.de,"durI")),h("td",null,hzCel(r.swap_id,r.ate,"durR")),
         h("td",null,h("strong",null,window.cbHzFmt(r.horas)+" h")),
-        h("td",null,r.bateria_retirada_id&&r.bateria_retirada_id!==r.bateria_id?"\u26A0 bateria retirada diferente da instalada ("+numBat(r.bateria_retirada_id)+")":"")))))));
+        h("td",null,r.ignorada?"\u26A0 leitura de hor\u00edmetro ignorada nos c\u00e1lculos (poss\u00edvel erro de digita\u00e7\u00e3o)":r.bateria_retirada_id&&r.bateria_retirada_id!==r.bateria_id?"\u26A0 bateria retirada diferente da instalada ("+numBat(r.bateria_retirada_id)+")":"")))))));
   return h("div",{className:"section"},
     h("div",{className:"section-head"},h("h2",null,h(CbIcon3D,{name:"indicadores_trocas",size:30}),"Indicadores de Trocas de Bateria")),
     h("div",{className:"filter-bar"},
