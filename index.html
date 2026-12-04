@@ -2487,6 +2487,7 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
   let[fStatus,setFStatus]=(0,g.useState)("");
   let[selT,setSelT]=(0,g.useState)([]);
   let[hzEd,setHzEd]=(0,g.useState)(null);
+  let[teBat,setTeBat]=(0,g.useState)("");
   let[top5,setTop5]=(0,g.useState)(function(){try{return localStorage.getItem("cb_ind_trocas_top5")==="1"}catch(e){return false}});
   let TOPN=top5?5:10;
   function setTop5Salvo(v){setTop5(v);try{localStorage.setItem("cb_ind_trocas_top5",v?"1":"0")}catch(e){}}
@@ -2682,32 +2683,54 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
     for(let i=0;i+1<l.length;i++){
       let a=l[i],b=l[i+1];
       if(!teVis.has(b.id))continue;
-      teCiclos.push({machine_id:mid,swap_id:b.id,bateria_id:a.installed_battery_id,bateria_retirada_id:b.removed_battery_id,inicio:a.start_datetime,fim:b.start_datetime,min:(new Date(b.start_datetime)-new Date(a.start_datetime))/6e4});
+      teCiclos.push({machine_id:mid,swap_id:b.id,bateria_id:a.installed_battery_id,bateria_retirada_id:b.removed_battery_id,entrou_id:b.installed_battery_id,inicio:a.start_datetime,fim:b.start_datetime,min:(new Date(b.start_datetime)-new Date(a.start_datetime))/6e4});
     }
   });
   teCiclos.sort((x,y)=>new Date(y.fim)-new Date(x.fim));
+  let teDivergente=r=>!!(r.bateria_retirada_id&&r.bateria_id&&r.bateria_retirada_id!==r.bateria_id);
+  // Bateria que está na máquina agora: a instalada na última troca, sem registro posterior dela em outra troca
+  let teAtual={},teVisto={};
+  Object.keys(teSeq).reduce((a,k)=>a.concat(teSeq[k]),[]).sort((a,b)=>new Date(b.start_datetime)-new Date(a.start_datetime)).forEach(s=>{
+    let id=s.installed_battery_id,ult=teSeq[s.machine_id][teSeq[s.machine_id].length-1];
+    if(id&&!teVisto[id]&&ult.id===s.id)teAtual[id]={machine_id:s.machine_id,desde:s.start_datetime};
+    if(id)teVisto[id]=true;
+    if(s.removed_battery_id)teVisto[s.removed_battery_id]=true;
+  });
+  let teBatIds=[];
+  teCiclos.forEach(r=>{if(r.bateria_id&&!teBatIds.includes(r.bateria_id))teBatIds.push(r.bateria_id);});
+  Object.keys(teAtual).forEach(id=>{if((!fMaq||teAtual[id].machine_id===fMaq)&&!teBatIds.includes(id))teBatIds.push(id);});
+  teBatIds.sort((a,b)=>String(numBat(a)).localeCompare(String(numBat(b)),"pt-BR",{numeric:true}));
+  let teSel=teBatIds.includes(teBat)?teBat:"";
+  let teHist=teCiclos.filter(r=>!teSel||r.bateria_id===teSel);
+  let teBats=teBatIds.filter(id=>!teSel||id===teSel).map(id=>{
+    let c=teCiclos.filter(r=>r.bateria_id===id),v=c.map(r=>r.min),at=teAtual[id];
+    return{id:id,usos:v.length,ult:c[0]||null,medio:v.length?media(v):null,menor:v.length?Math.min.apply(null,v):null,maior:v.length?Math.max.apply(null,v):null,
+      total:v.length?v.reduce((a,b)=>a+b,0):null,maqs:Array.from(new Set(c.map(r=>maqNumModelo(r.machine_id).num))).join(", "),alertas:c.filter(teDivergente).length,atual:at||null};
+  });
   function teFmt(m){if(m==null||isNaN(m))return"—";let t=Math.floor(Math.max(m,0)),d=Math.floor(t/1440),hh=Math.floor(t%1440/60),mm=t%60,p=function(n){return("0"+n).slice(-2)};return d>0?d+"d "+p(hh)+"h "+p(mm)+"min":(hh>0?hh+"h "+p(mm)+"min":mm+"min");}
   function teHoras(m){return m==null||isNaN(m)?"—":window.cbHzFmt(m/60)+" h";}
   function teCel(m){return m==null?"—":h(g.default.Fragment,null,h("strong",null,teFmt(m)),h("div",{className:"muted",style:{fontSize:11}},teHoras(m)));}
   let teIds=ms.map(x=>x.id);
   Object.keys(teSeq).forEach(id=>{if(!teIds.includes(id))teIds.push(id);});
   let teMaqs=teIds.filter(id=>!fMaq||id===fMaq).map(id=>{
-    let c=teCiclos.filter(r=>r.machine_id===id),v=c.map(r=>r.min),todas=teSeq[id]||[],ult=todas.length?todas[todas.length-1].start_datetime:null;
-    return{id:id,num:maqNumModelo(id).num,modelo:maqNumModelo(id).modelo,trocas:lista.filter(s=>s.machine_id===id).length,ciclos:v.length,
+    let c=teHist.filter(r=>r.machine_id===id),v=c.map(r=>r.min),todas=teSeq[id]||[],ult=todas.length?todas[todas.length-1].start_datetime:null;
+    return{id:id,batUlt:c.length?c[0].bateria_id:null,batAtual:todas.length?todas[todas.length-1].installed_battery_id:null,num:maqNumModelo(id).num,modelo:maqNumModelo(id).modelo,trocas:lista.filter(s=>s.machine_id===id).length,ciclos:v.length,
       ultimo:v.length?v[0]:null,medio:v.length?media(v):null,menor:v.length?Math.min.apply(null,v):null,maior:v.length?Math.max.apply(null,v):null,
       total:v.length?v.reduce((a,b)=>a+b,0):null,ultima:ult,desde:ult?(Date.now()-new Date(ult))/6e4:null};
-  }).sort((a,b)=>b.ciclos-a.ciclos||String(a.num).localeCompare(String(b.num),"pt-BR",{numeric:true}));
-  let teV=teCiclos.map(r=>r.min);
+  }).filter(r=>!teSel||r.ciclos>0).sort((a,b)=>b.ciclos-a.ciclos||String(a.num).localeCompare(String(b.num),"pt-BR",{numeric:true}));
+  let teV=teHist.map(r=>r.min);
   function teExportar(){
     let q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"',dec=m=>(m/60).toFixed(2).replace(".",",");
-    let linhas=[["Nº da máquina","Modelo","Bateria","Troca anterior","Troca seguinte","Tempo entre trocas","Tempo entre trocas (h)"]].concat(teCiclos.map(r=>[maqNumModelo(r.machine_id).num,maqNumModelo(r.machine_id).modelo,numBat(r.bateria_id),b2(r.inicio),b2(r.fim),teFmt(r.min),dec(r.min)])).map(l=>l.map(q).join(";"));
+    let linhas=[["Nº da máquina","Modelo","Bateria utilizada","Colocada em","Retirada em","Tempo de uso","Tempo de uso (h)","Bateria registrada na retirada","Bateria que entrou no lugar","Obs."]].concat(teHist.map(r=>[maqNumModelo(r.machine_id).num,maqNumModelo(r.machine_id).modelo,numBat(r.bateria_id),b2(r.inicio),b2(r.fim),teFmt(r.min),dec(r.min),numBat(r.bateria_retirada_id),numBat(r.entrou_id),teDivergente(r)?"Bateria retirada diferente da instalada":""])).map(l=>l.map(q).join(";"));
     let blob=new Blob(["﻿"+linhas.join("\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
     a.href=url;a.download="tempo_entre_trocas.csv";a.click();URL.revokeObjectURL(url);
   }
   let teBloco=h("div",{style:{marginTop:18,marginBottom:18}},
     h("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}},
       h("h3",{className:"ranking-title"},"Tempo entre uma troca e outra (por máquina)"),
-      h("button",{className:"btn btn-ghost btn-sm",onClick:teExportar,disabled:!teCiclos.length},h(Cm,{size:14})," Exportar tempos")),
+      h("div",{style:{display:"flex",alignItems:"flex-end",gap:10,flexWrap:"wrap"}},
+      h(Zt,{label:"Bateria utilizada"},h("select",{value:teSel,onChange:ev=>setTeBat(ev.target.value)},h("option",{value:""},"Todas"),teBatIds.map(id=>h("option",{key:id,value:id},numBat(id))))),
+      h("button",{className:"btn btn-ghost btn-sm",onClick:teExportar,disabled:!teHist.length},h(Cm,{size:14})," Exportar tempos"))),
     h("p",{className:"hint"},"Tempo corrido (data e hora) entre o início de uma troca e o início da troca seguinte na mesma máquina, incluindo períodos em que ela ficou parada. O tempo aparece a partir da segunda troca da máquina."),
     h("div",{className:"stat-grid"},
       h(ln,{label:"Último tempo entre trocas",value:teV.length?teFmt(teV[0]):"—",icon:h(md,{size:18})}),
@@ -2716,19 +2739,29 @@ function IndicadoresTrocasTab({data:e,setData:sxSetData,logAudit:sxLog}){
       h(ln,{label:"Intervalos medidos",value:teV.length,icon:h(ri,{size:18})})),
     teMaqs.length===0?h("p",{className:"muted"},"Nenhuma máquina cadastrada."):
     h("div",{className:"table-wrap",style:{maxHeight:420,overflow:"auto"}},h("table",null,
-      h("thead",null,h("tr",null,["Nº da máquina","Modelo","Trocas","Intervalos","Último tempo","Tempo médio","Menor","Maior","Tempo acumulado","Última troca","Desde a última troca"].map(t=>h("th",{key:t},t)))),
+      h("thead",null,h("tr",null,["Nº da máquina","Modelo","Trocas","Intervalos","Bateria do último intervalo","Último tempo","Tempo médio","Menor","Maior","Tempo acumulado","Última troca","Bateria na máquina agora","Desde a última troca"].map(t=>h("th",{key:t},t)))),
       h("tbody",null,teMaqs.map(r=>h("tr",{key:r.id},
-        h("td",null,r.num),h("td",null,r.modelo),h("td",null,r.trocas),h("td",null,r.ciclos),
+        h("td",null,r.num),h("td",null,r.modelo),h("td",null,r.trocas),h("td",null,r.ciclos),h("td",null,h("strong",null,numBat(r.batUlt))),
         h("td",null,teCel(r.ultimo)),h("td",null,teCel(r.medio)),h("td",null,teCel(r.menor)),h("td",null,teCel(r.maior)),h("td",null,teCel(r.total)),
-        h("td",null,r.ultima?b2(r.ultima):"—"),h("td",null,teCel(r.desde))))))),
-    teCiclos.length>0&&h(g.default.Fragment,null,
-      h("h3",{className:"ranking-title"},"Histórico de intervalos",teCiclos.length>50?" (50 mais recentes — use Exportar tempos para a lista completa)":""),
+        h("td",null,r.ultima?b2(r.ultima):"—"),h("td",null,h("strong",null,numBat(r.batAtual))),h("td",null,teCel(r.desde))))))),
+    teHist.length>0&&h(g.default.Fragment,null,
+      h("h3",{className:"ranking-title"},"Tempo de uso de cada bateria entre as trocas",teHist.length>50?" (50 mais recentes — use Exportar tempos para a lista completa)":""),
       h("div",{className:"table-wrap",style:{maxHeight:420,overflow:"auto"}},h("table",null,
-        h("thead",null,h("tr",null,["Nº da máquina","Modelo","Bateria","Troca anterior","Troca seguinte","Tempo entre trocas","Obs."].map(t=>h("th",{key:t},t)))),
-        h("tbody",null,teCiclos.slice(0,50).map(r=>h("tr",{key:r.swap_id},
-          h("td",null,maqNumModelo(r.machine_id).num),h("td",null,maqNumModelo(r.machine_id).modelo),h("td",null,numBat(r.bateria_id)),
-          h("td",null,b2(r.inicio)),h("td",null,b2(r.fim)),h("td",null,teCel(r.min)),
-          h("td",null,r.bateria_retirada_id&&r.bateria_id&&r.bateria_retirada_id!==r.bateria_id?"⚠ bateria retirada diferente da instalada ("+numBat(r.bateria_retirada_id)+")":""))))))));
+        h("thead",null,h("tr",null,["Nº da máquina","Modelo","Bateria utilizada","Colocada em","Retirada em","Tempo de uso","Entrou no lugar","Obs."].map(t=>h("th",{key:t},t)))),
+        h("tbody",null,teHist.slice(0,50).map(r=>h("tr",{key:r.swap_id,style:teDivergente(r)?{background:"rgba(245,158,11,.14)"}:undefined},
+          h("td",null,maqNumModelo(r.machine_id).num),h("td",null,maqNumModelo(r.machine_id).modelo),h("td",null,h("strong",null,numBat(r.bateria_id))),
+          h("td",null,b2(r.inicio)),h("td",null,b2(r.fim)),h("td",null,teCel(r.min)),h("td",null,numBat(r.entrou_id)),
+          h("td",null,teDivergente(r)?"⚠ na retirada foi registrada a bateria "+numBat(r.bateria_retirada_id)+" (confira)":""))))))),
+    teBats.length>0&&h(g.default.Fragment,null,
+      h("h3",{className:"ranking-title"},"Resumo por bateria"),
+      h("div",{className:"table-wrap",style:{maxHeight:420,overflow:"auto"}},h("table",null,
+        h("thead",null,h("tr",null,["Bateria","Usos medidos","Máquinas","Último uso","Tempo médio","Menor","Maior","Tempo acumulado","Em uso agora","Alertas"].map(t=>h("th",{key:t},t)))),
+        h("tbody",null,teBats.map(r=>h("tr",{key:r.id},
+          h("td",null,h("strong",null,numBat(r.id))),h("td",null,r.usos),h("td",null,r.maqs||"—"),
+          h("td",null,r.ult?h(g.default.Fragment,null,teCel(r.ult.min),h("div",{className:"muted",style:{fontSize:11}},"máquina "+maqNumModelo(r.ult.machine_id).num)):"—"),
+          h("td",null,teCel(r.medio)),h("td",null,teCel(r.menor)),h("td",null,teCel(r.maior)),h("td",null,teCel(r.total)),
+          h("td",null,r.atual?h(g.default.Fragment,null,teCel((Date.now()-new Date(r.atual.desde))/6e4),h("div",{className:"muted",style:{fontSize:11}},"máquina "+maqNumModelo(r.atual.machine_id).num)):"—"),
+          h("td",null,r.alertas?"⚠ "+r.alertas:""))))))));
   return h("div",{className:"section"},
     h("div",{className:"section-head"},h("h2",null,h(CbIcon3D,{name:"indicadores_trocas",size:30}),"Indicadores de Trocas de Bateria")),
     h("div",{className:"filter-bar"},
